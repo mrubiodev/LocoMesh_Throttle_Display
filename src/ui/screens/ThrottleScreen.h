@@ -56,7 +56,7 @@ public:
             drawDynamicState();
         } else if (hitTest(point, kBtnEStop)) {
             loco_.emergencyStop();
-            station_.emergencyStopLoco(loco_.address());
+            station_.emergencyStopLoco(loco_.address(), loco_.direction());
             drawDynamicState();
         } else if (hitTest(point, kBtnFunctions) && onOpenFunctions_) {
             onOpenFunctions_();
@@ -82,6 +82,8 @@ public:
         }
         drawDynamicState();
     }
+
+    void refreshCurrentState() { drawStaticLayout(); drawDynamicState(); }
 
     const char* name() const override { return "ThrottleScreen"; }
 
@@ -111,7 +113,7 @@ public:
     // porque esta placa no tiene un boton fisico aparte para eso.
     void onEncoderButton() override {
         loco_.emergencyStop();
-        station_.emergencyStopLoco(loco_.address());
+        station_.emergencyStopLoco(loco_.address(), loco_.direction());
         drawDynamicState();
     }
 

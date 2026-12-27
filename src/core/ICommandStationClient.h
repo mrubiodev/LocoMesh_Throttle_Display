@@ -103,7 +103,7 @@ public:
                                Direction direction) = 0;
     virtual void setLocoFunction(uint16_t locoAddress, uint8_t functionIndex,
                                   bool on) = 0;
-    virtual void emergencyStopLoco(uint16_t locoAddress) = 0;
+    virtual void emergencyStopLoco(uint16_t locoAddress, Direction direction = Direction::Forward) = 0;
 
     // Solicita el estado actual de una loco a la central y de paso se
     // "suscribe" a sus cambios futuros (ver LAN_X_GET_LOCO_INFO). La

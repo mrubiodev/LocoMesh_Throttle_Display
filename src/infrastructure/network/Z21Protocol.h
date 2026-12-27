@@ -30,7 +30,7 @@ public:
     // --- LAN_X_GET_SERIAL_NUMBER (Header LAN_GET_SERIAL_NUMBER) ---
     static size_t buildGetSerialNumber(uint8_t* out) {
         size_t len = 4;
-        writeU16LE(out, 0, len);
+        writeU16LE(out, 0, static_cast<uint16_t>(len));
         writeU16LE(out, 2, LAN_GET_SERIAL_NUMBER);
         return len;
     }
@@ -38,7 +38,7 @@ public:
     // --- LAN_LOGOFF (Header LAN_LOGOFF) ---
     static size_t buildLogoff(uint8_t* out) {
         size_t len = 4;
-        writeU16LE(out, 0, len);
+        writeU16LE(out, 0, static_cast<uint16_t>(len));
         writeU16LE(out, 2, LAN_LOGOFF);
         return len;
     }
@@ -47,7 +47,7 @@ public:
     // flags = 0x00000001 (broadcast basico: cambios de loco, sistema, etc.)
     static size_t buildSetBroadcastFlags(uint8_t* out, uint32_t flags) {
         size_t len = 8;
-        writeU16LE(out, 0, len);
+        writeU16LE(out, 0, static_cast<uint16_t>(len));
         writeU16LE(out, 2, LAN_SET_BROADCASTFLAGS);
         writeU32LE(out, 4, flags);
         return len;
@@ -84,11 +84,20 @@ public:
         encodeLocoAddress(locoAddress, addrHi, addrLo);
 
         // DB3: bit7 = direccion (1=adelante), bits0-6 = velocidad (0-126)
-        uint8_t db3 = (speedStep & 0x7F);
+        // DCC 128: code 0 = normal stop, 1 reserved for emergency stop.
+        uint8_t db3 = speedStep == 0 ? 0 : (speedStep > 126 ? 127 : speedStep + 1);
         if (direction == Direction::Forward) {
             db3 |= 0x80;
         }
 
+        uint8_t xPayload[5] = {X_HEADER_SET_LOCO_DRIVE, 0x13, addrHi, addrLo, db3};
+        return wrapXBus(out, xPayload, sizeof(xPayload));
+    }
+
+    static size_t buildEmergencyStopLoco(uint8_t* out, uint16_t locoAddress, Direction direction) {
+        uint8_t addrHi, addrLo;
+        encodeLocoAddress(locoAddress, addrHi, addrLo);
+        uint8_t db3 = direction == Direction::Forward ? 0x81 : 0x01;
         uint8_t xPayload[5] = {X_HEADER_SET_LOCO_DRIVE, 0x13, addrHi, addrLo, db3};
         return wrapXBus(out, xPayload, sizeof(xPayload));
     }
@@ -159,7 +168,7 @@ public:
                                   LocoInfo& outInfo) {
         // Cabecera minima: DataLen(2) + Header(2) + XHeader(1) + Adr(2) +
         // KKK(1) + Speed(1) = 9 bytes como minimo antes del checksum.
-        if (length < 10) return false;
+        if (length < 10 || !validXFrame(data, length)) return false;
         uint16_t header = readU16LE(data, 2);
         if (header != LAN_X) return false;
         if (data[4] != X_HEADER_LOCO_INFO) return false;
@@ -168,14 +177,26 @@ public:
 
         uint8_t db2 = data[7]; // 0000BKKK
         outInfo.busyByOtherController = (db2 & 0x08) != 0;
-        // KKK (bits 0-2): 0=14, 2=28, 4=128 pasos. Este proyecto siempre
-        // *envia* en modo 128 pasos; si la central reporta otro modo, el
-        // valor de velocidad se toma igualmente como si fuera 0-126 (mejor
-        // esfuerzo). Ver limitacion documentada en docs/02-protocolo-z21.md.
+        // The UI's scale is 0..126; the station's reported code depends on KKK.
 
         uint8_t db3 = data[8]; // RVVVVVVV
         outInfo.direction = (db3 & 0x80) ? Direction::Forward : Direction::Reverse;
-        outInfo.speedStep = db3 & 0x7F;
+        const uint8_t code = db3 & 0x7F;
+        switch (db2 & 0x07) {
+            case 4: outInfo.speedStep = code <= 1 ? 0 : code - 1; break;
+            case 0: { // 14 steps, projected onto the UI's 126-step scale
+                const uint8_t low = code & 0x0F;
+                outInfo.speedStep = low <= 1 ? 0 : (low - 1) * 9;
+                break;
+            }
+            case 2: { // 28 steps: V5 supplies the intermediate speed bit
+                const uint8_t low = code & 0x0F;
+                const uint8_t step = low <= 1 ? 0 : (low - 2) * 2 + ((code & 0x10) ? 2 : 1);
+                outInfo.speedStep = (static_cast<uint16_t>(step) * 126 + 14) / 28;
+                break;
+            }
+            default: return false;
+        }
 
         for (uint8_t i = 0; i < LocoInfo::kFunctionCount; ++i) {
             outInfo.functions[i] = false;
@@ -227,7 +248,7 @@ public:
         // DataLen(2) + Header(2) + XHeader(1) + AdrMSB(1) + AdrLSB(1) +
         // DB2(1) + checksum(1) = 9 bytes exactos (a diferencia de LOCO_INFO,
         // aqui no hay bytes opcionales de funciones).
-        if (length < 9) return false;
+        if (length != 9 || !validXFrame(data, length)) return false;
         uint16_t header = readU16LE(data, 2);
         if (header != LAN_X) return false;
         if (data[4] != X_HEADER_TURNOUT_INFO) return false;
@@ -259,12 +280,13 @@ public:
     // Sin direccion: afecta a TODA la via.
     static bool tryParseTrackPower(const uint8_t* data, size_t length, bool& outOn) {
         // DataLen(2) + Header(2) + XHeader(1) + DB0(1) + checksum(1) = 7 bytes.
-        if (length < 7) return false;
+        if (length != 7 || !validXFrame(data, length)) return false;
         uint16_t header = readU16LE(data, 2);
         if (header != LAN_X) return false;
         if (data[4] != X_HEADER_BC_TRACK_POWER) return false;
 
-        outOn = (data[5] != 0x00); // DB0: 0x00=OFF, 0x01=ON
+        if (data[5] > 1) return false;
+        outOn = (data[5] == 0x01); // DB0: 0x00=OFF, 0x01=ON
         return true;
     }
 
@@ -284,7 +306,7 @@ public:
         // shared/z21_lan_protocol.h) -- un cliente nunca se recibe a si
         // mismo su propia peticion GET, asi que 10 bytes es suficiente
         // para saber que esto es una respuesta.
-        if (length < 10) return false;
+        if (length != 10 || !validXFrame(data, length)) return false;
         uint16_t header = readU16LE(data, 2);
         if (header != LAN_X) return false;
         if (data[4] != X_HEADER_EXT_ACCESSORY_INFO) return false;
@@ -302,13 +324,20 @@ public:
     // shared/z21_lan_protocol.h), sin mas datos utiles.
     static bool tryParseStopped(const uint8_t* data, size_t length) {
         // DataLen(2) + Header(2) + XHeader(1) + DB0(1) + checksum(1) = 7 bytes.
-        if (length < 7) return false;
+        if (length != 7 || !validXFrame(data, length)) return false;
         uint16_t header = readU16LE(data, 2);
         if (header != LAN_X) return false;
-        return data[4] == X_HEADER_BC_STOPPED;
+        return data[4] == X_HEADER_BC_STOPPED && data[5] == 0;
     }
 
 private:
+    static bool validXFrame(const uint8_t* data, size_t length) {
+        if (!data || length < 6 || readU16LE(data, 0) != length) return false;
+        uint8_t checksum = 0;
+        for (size_t i = 4; i < length; ++i) checksum ^= data[i];
+        return checksum == 0;
+    }
+
     static void writeU16LE(uint8_t* buf, size_t offset, uint16_t value) {
         buf[offset] = value & 0xFF;
         buf[offset + 1] = (value >> 8) & 0xFF;
@@ -343,7 +372,7 @@ private:
     // DataLen + Header(LAN_X) + payload + checksum XOR de todo el payload.
     static size_t wrapXBus(uint8_t* out, const uint8_t* xPayload, size_t xLen) {
         size_t len = 4 + xLen + 1; // header Z21(4) + payload + checksum(1)
-        writeU16LE(out, 0, len);
+        writeU16LE(out, 0, static_cast<uint16_t>(len));
         writeU16LE(out, 2, LAN_X);
 
         uint8_t checksum = 0;

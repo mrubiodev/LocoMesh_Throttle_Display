@@ -38,14 +38,17 @@ public:
     void poll() override {
         int size = transport_.parsePacket();
         if (size > 0) {
-            uint8_t buffer[Z21Protocol::kMaxPacketSize];
+            uint8_t buffer[kMaxDatagramSize];
             int read = transport_.readPacket(buffer, sizeof(buffer));
-            if (read > 0) {
-                if (sniffer_) {
-                    sniffer_->record(PacketDirection::Received, buffer,
-                                      static_cast<uint8_t>(read));
+            if (read == size && read > 0 && static_cast<size_t>(read) <= sizeof(buffer)) {
+                size_t offset = 0;
+                while (offset + 4 <= static_cast<size_t>(read)) {
+                    size_t frameLength = buffer[offset] | (static_cast<size_t>(buffer[offset + 1]) << 8);
+                    if (frameLength < 4 || frameLength > static_cast<size_t>(read) - offset) break;
+                    if (sniffer_) sniffer_->record(PacketDirection::Received, buffer + offset, static_cast<uint8_t>(frameLength));
+                    handleIncomingPacket(buffer + offset, frameLength);
+                    offset += frameLength;
                 }
-                handleIncomingPacket(buffer, static_cast<size_t>(read));
             }
         }
 
@@ -58,10 +61,12 @@ public:
         // Segunda mitad de la secuencia Activate/Deactivate de un desvio
         // (ver Z21Protocol::buildSetTurnout). No bloqueante: se resuelve
         // aqui, en el siguiente poll() tras cumplirse el plazo.
-        if (hasPendingTurnoutDeactivate_ && now >= pendingTurnoutDeactivateAt_) {
-            sendTurnoutPacket(pendingTurnoutAddress_, pendingTurnoutDiverging_,
-                               /*activate=*/false);
-            hasPendingTurnoutDeactivate_ = false;
+        if (hasPendingTurnoutDeactivate_ && static_cast<int32_t>(now - pendingTurnoutDeactivateAt_) >= 0) {
+            if (releasePendingTurnout()) {
+                hasPendingTurnoutDeactivate_ = false;
+            } else {
+                pendingTurnoutDeactivateAt_ = now + kTurnoutActivateMs;
+            }
         }
     }
 
@@ -77,14 +82,17 @@ public:
 
     void setLocoFunction(uint16_t locoAddress, uint8_t functionIndex,
                           bool on) override {
+        if (functionIndex >= LocoInfo::kFunctionCount) return;
         uint8_t packet[Z21Protocol::kMaxPacketSize];
         size_t len = Z21Protocol::buildSetLocoFunction(packet, locoAddress,
                                                           functionIndex, on);
         send(packet, len);
     }
 
-    void emergencyStopLoco(uint16_t locoAddress) override {
-        setLocoSpeed(locoAddress, 0, Direction::Forward);
+    void emergencyStopLoco(uint16_t locoAddress, Direction direction = Direction::Forward) override {
+        uint8_t packet[Z21Protocol::kMaxPacketSize];
+        size_t len = Z21Protocol::buildEmergencyStopLoco(packet, locoAddress, direction);
+        send(packet, len);
     }
 
     void requestLocoInfo(uint16_t locoAddress) override {
@@ -128,8 +136,17 @@ public:
     void setTurnout(uint16_t turnoutAddress, bool diverging) override {
         // Secuencia recomendada por la spec (Q=0): Activate ahora,
         // Deactivate ~150ms despues. Ver docs/02-protocolo-z21.md.
-        sendTurnoutPacket(turnoutAddress, diverging, /*activate=*/true);
+        // Never overwrite an outstanding pulse. Identical repeated requests
+        // do not extend it; a new request must first release the preceding output.
+        if (hasPendingTurnoutDeactivate_) {
+            if (pendingTurnoutAddress_ == turnoutAddress && pendingTurnoutDiverging_ == diverging && pendingTurnoutHost_ == hostIp_ && pendingTurnoutPort_ == hostPort_) return;
+            if (!releasePendingTurnout()) return;
+            hasPendingTurnoutDeactivate_ = false;
+        }
+        if (!sendTurnoutPacket(turnoutAddress, diverging, /*activate=*/true)) return;
 
+        pendingTurnoutHost_ = hostIp_;
+        pendingTurnoutPort_ = hostPort_;
         pendingTurnoutAddress_ = turnoutAddress;
         pendingTurnoutDiverging_ = diverging;
         pendingTurnoutDeactivateAt_ = millis() + kTurnoutActivateMs;
@@ -157,6 +174,7 @@ public:
     uint16_t hostPort() const override { return hostPort_; }
 
 private:
+    static constexpr size_t kMaxDatagramSize = 128;
     static constexpr uint32_t kKeepAliveIntervalMs = 30000;
     static constexpr uint32_t kTurnoutActivateMs = 150;
 
@@ -166,11 +184,18 @@ private:
         send(packet, len);
     }
 
-    void sendTurnoutPacket(uint16_t address, bool diverging, bool activate) {
+    bool sendTurnoutPacket(uint16_t address, bool diverging, bool activate) {
         uint8_t packet[Z21Protocol::kMaxPacketSize];
         size_t len = Z21Protocol::buildSetTurnout(packet, address, diverging,
                                                      activate);
-        send(packet, len);
+        return send(packet, len);
+    }
+
+    bool releasePendingTurnout() {
+        uint8_t packet[Z21Protocol::kMaxPacketSize];
+        size_t len = Z21Protocol::buildSetTurnout(packet, pendingTurnoutAddress_, pendingTurnoutDiverging_, false);
+        if (sniffer_) sniffer_->record(PacketDirection::Sent, packet, static_cast<uint8_t>(len));
+        return transport_.sendPacket(packet, len, pendingTurnoutHost_.c_str(), pendingTurnoutPort_);
     }
 
     void handleIncomingPacket(const uint8_t* buffer, size_t length) {
@@ -219,12 +244,12 @@ private:
         // solo BCFLAG_BASIC como ahora. Ver docs/04-plan-de-desarrollo.md.
     }
 
-    void send(const uint8_t* data, size_t length) {
+    bool send(const uint8_t* data, size_t length) {
         if (sniffer_) {
             sniffer_->record(PacketDirection::Sent, data,
                               static_cast<uint8_t>(length));
         }
-        transport_.sendPacket(data, length, hostIp_.c_str(), hostPort_);
+        return transport_.sendPacket(data, length, hostIp_.c_str(), hostPort_);
     }
 
 public:
@@ -252,6 +277,8 @@ private:
     TrackPowerCallback trackPowerCallback_;
     EmergencyStoppedCallback emergencyStoppedCallback_;
 
+    String pendingTurnoutHost_;
+    uint16_t pendingTurnoutPort_ = 0;
     uint16_t pendingTurnoutAddress_ = 0;
     bool pendingTurnoutDiverging_ = false;
     uint32_t pendingTurnoutDeactivateAt_;

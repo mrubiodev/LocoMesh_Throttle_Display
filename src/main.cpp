@@ -223,8 +223,8 @@ void selectLoco(uint16_t address) {
     }
     settingsStore.saveRecentLocos(updated, updatedCount);
 
-    activeLoco.setAddress(address);
-    activeLoco.setSpeedStep(0); // estado local conservador hasta recibir el real
+    activeLoco = Locomotive(address); // no arrastrar funciones/direccion de otra locomotora
+    if (screenManager.current() == &throttleScreen) throttleScreen.refreshCurrentState();
     z21Client.requestLocoInfo(address); // pide y "suscribe" el estado real
 }
 
@@ -285,8 +285,11 @@ void onLocoInfoReceived(const LocoInfo& info) {
 // (app oficial, JMRI, otro throttle) movio el mismo desvio. Mismo patron que
 // onLocoInfoReceived: solo repinta si la pantalla de desvios es la visible.
 void onTurnoutInfoReceived(const TurnoutInfo& info) {
-    if (screenManager.current() == &turnoutScreen) {
-        turnoutScreen.refreshFromStation(info);
+    if (info.known) {
+        for (uint8_t i = 0; i < kTurnoutCount; ++i) {
+            if (turnouts[i].address() == info.address) turnouts[i].setState(info.state);
+        }
+        if (screenManager.current() == &turnoutScreen) turnoutScreen.refreshFromStation(info);
     }
 
     // Senales Kind::Simple comparten protocolo con los desvios (mismo
@@ -336,6 +339,8 @@ void onTrackPowerChanged(bool on) {
 // LAN_X_BC_STOPPED: parada de emergencia global disparada por cualquier
 // origen. Mismo motivo que onTrackPowerChanged: de momento solo traza.
 void onEmergencyStopped() {
+    activeLoco.emergencyStop();
+    if (screenManager.current() == &throttleScreen) throttleScreen.refreshCurrentState();
 #ifdef SERIAL_DEBUG
     Serial.println("*** PARADA DE EMERGENCIA (via LAN, origen externo) ***");
 #endif

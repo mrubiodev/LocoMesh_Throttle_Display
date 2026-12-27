@@ -89,13 +89,13 @@ public:
         // (ver su comentario).
         settings_.loadWebAuth(authUser_, authPassword_);
 
-        server_.on("/", HTTP_GET, [this]() { if (requireAuth()) handleRoot(); });
+        server_.on("/", HTTP_GET, [this]() { if (requireWifiAuth()) handleRoot(); });
 
-        // /wifi* SIN proteger a proposito: portal cautivo de primer
-        // arranque, ver comentario de requireAuth() mas abajo.
-        server_.on("/wifi", HTTP_GET, [this]() { handleWifiForm(); });
-        server_.on("/wifi/scan", HTTP_GET, [this]() { handleWifiScan(); });
-        server_.on("/wifi/save", HTTP_POST, [this]() { handleWifiSave(); });
+        // Only requests addressed to the captive AP bypass configured auth.
+        // STA clients must not be able to replace stored WiFi credentials.
+        server_.on("/wifi", HTTP_GET, [this]() { if (requireWifiAuth()) handleWifiForm(); });
+        server_.on("/wifi/scan", HTTP_GET, [this]() { if (requireWifiAuth()) handleWifiScan(); });
+        server_.on("/wifi/save", HTTP_POST, [this]() { if (requireWifiAuth()) handleWifiSave(); });
 
         server_.on("/control", HTTP_GET, [this]() { if (requireAuth()) handleControlPage(); });
         server_.on("/control/drive", HTTP_POST,
@@ -296,6 +296,11 @@ private:
     void handleWifiSave() {
         String ssid = server_.arg("ssid");
         String password = server_.arg("password");
+        if (ssid.length() == 0 || ssid.length() > 32 || password.length() > 64 ||
+            (password.length() > 0 && password.length() < 8)) {
+            server_.send(400, "text/plain", "SSID o contrasena no validos");
+            return;
+        }
 
         server_.send(200, "text/html",
                      "<!DOCTYPE html><html lang=\"es\"><body "
@@ -366,11 +371,14 @@ private:
     }
 
     void handleControlDrive() {
-        long speed = server_.arg("speed").toInt();
-        if (speed < 0) speed = 0;
-        if (speed > Locomotive::kMaxSpeedSteps) speed = Locomotive::kMaxSpeedSteps;
-
-        Direction direction = server_.arg("direction") == "reverse" ? Direction::Reverse
+        uint16_t speed;
+        const String rawDirection = server_.arg("direction");
+        if (!parseUnsigned(server_.arg("speed"), Locomotive::kMaxSpeedSteps, speed) ||
+            (rawDirection != "reverse" && rawDirection != "forward")) {
+            server_.send(400, "text/plain", "Velocidad o direccion no validas");
+            return;
+        }
+        Direction direction = rawDirection == "reverse" ? Direction::Reverse
                                                                      : Direction::Forward;
 
         loco_.setSpeedStep(static_cast<uint8_t>(speed));
@@ -630,18 +638,23 @@ private:
     }
 
     void handleTurnoutsToggle() {
-        uint16_t address = static_cast<uint16_t>(server_.arg("address").toInt());
-        bool diverging = server_.arg("diverging") == "1";
+        uint16_t address;
+        const String state = server_.arg("diverging");
+        if (!parseUnsigned(server_.arg("address"), 65535, address) || (state != "0" && state != "1")) {
+            server_.send(400, "text/plain", "Desvio no valido"); return;
+        }
+        bool diverging = state == "1";
 
         for (uint8_t i = 0; i < turnoutCount_; ++i) {
             if (turnouts_[i].address() == address) {
                 turnouts_[i].setState(diverging ? TurnoutState::Diverging
                                                  : TurnoutState::Straight);
-                break;
+                station_.setTurnout(address, diverging);
+                redirectTo("/turnouts");
+                return;
             }
         }
-        station_.setTurnout(address, diverging);
-        redirectTo("/turnouts");
+        server_.send(404, "text/plain", "Desvio no configurado");
     }
 
     // ------------------------------------------------------------------
@@ -819,15 +832,18 @@ private:
     }
 
     void handleSignalsControl() {
-        uint16_t address = static_cast<uint16_t>(server_.arg("address").toInt());
-        uint8_t aspectValue = static_cast<uint8_t>(server_.arg("aspect").toInt() & 0xFF);
-
+        uint16_t address, aspect;
+        if (!parseUnsigned(server_.arg("address"), 65535, address) || !parseUnsigned(server_.arg("aspect"), 255, aspect)) {
+            server_.send(400, "text/plain", "Senal o aspecto no validos"); return;
+        }
+        uint8_t aspectValue = static_cast<uint8_t>(aspect);
         ISettingsStore::Signal* signal = findSignal(address);
         if (signal) {
             if (signal->kind == ISettingsStore::Signal::Kind::Simple) {
                 // aspecto 0=Rojo(recto), 1=Verde(desviada) -- reutiliza
                 // EXACTAMENTE el mismo comando que un desvio, ver
                 // comentario de cabecera de esta seccion.
+                if (aspectValue > 1) { server_.send(400, "text/plain", "Aspecto no valido"); return; }
                 station_.setTurnout(address, aspectValue != 0);
             } else {
                 station_.setExtAccessory(address, aspectValue);
@@ -1183,6 +1199,25 @@ private:
     // if inline -- explicito y sin magia, a cambio de una linea igual en
     // cada ruta protegida).
     // ------------------------------------------------------------------
+    static bool parseUnsigned(const String& raw, uint16_t limit, uint16_t& result) {
+        if (raw.length() == 0 || raw.length() > 5) return false;
+        uint32_t value = 0;
+        for (unsigned int i = 0; i < raw.length(); ++i) {
+            const char c = raw[i];
+            if (c < '0' || c > '9') return false;
+            value = value * 10 + (c - '0');
+            if (value > limit) return false;
+        }
+        result = static_cast<uint16_t>(value);
+        return true;
+    }
+
+    bool requireWifiAuth() {
+        IPAddress portalIp;
+        if (captiveDnsActive_ && portalIp.fromString(apIp_) && server_.client().localIP() == portalIp) return true;
+        return requireAuth();
+    }
+
     bool requireAuth() {
         if (authPassword_.length() == 0) return true;
         if (server_.authenticate(authUser_.c_str(), authPassword_.c_str())) return true;
