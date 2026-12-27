@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configurar WiFi</title>
+<style>
+body{font-family:sans-serif;background:#111;color:#eee;margin:0;padding:20px}
+h1{font-size:1.15em;margin:0 0 6px}
+p.hint{font-size:.85em;color:#aaa;margin:0 0 16px}
+select,input,button{width:100%;padding:10px;margin:6px 0;box-sizing:border-box;font-size:1em;border-radius:6px;border:1px solid #444;background:#222;color:#eee}
+button{background:#2ca75a;color:#000;font-weight:bold;border:none}
+.msg{font-size:.85em;color:#ccc;margin-top:10px}
+</style>
+</head>
+<body>
+<h1>Z21 Throttle &mdash; Configurar WiFi</h1>
+<p class="hint">Elige tu red (o escribe el SSID a mano) y la contrasena. Se guarda en el dispositivo, hasta 3 redes.</p>
+<form method="POST" action="/wifi/save">
+<select id="ssidSelect" onchange="document.getElementById('ssid').value=this.value">
+<option value="">-- Escanear redes --</option>
+</select>
+<input id="ssid" name="ssid" placeholder="SSID" required maxlength="32">
+<input id="password" name="password" type="password" placeholder="Contrasena" maxlength="64">
+<button type="submit">Guardar y conectar</button>
+</form>
+<p class="msg" id="msg">Escaneando redes cercanas...</p>
+<script>
+fetch('/wifi/scan').then(function(r){return r.json();}).then(function(list){
+  var sel=document.getElementById('ssidSelect');
+  list.forEach(function(n){
+    var o=document.createElement('option');
+    o.value=n.ssid;
+    o.textContent=n.ssid+' ('+n.rssi+' dBm)'+(n.enc?' [protegida]':' [abierta]');
+    sel.appendChild(o);
+  });
+  document.getElementById('msg').textContent=list.length+' redes encontradas.';
+}).catch(function(){
+  document.getElementById('msg').textContent='No se pudo escanear. Escribe el SSID a mano.';
+});
+</script>
+</body>
+</html>

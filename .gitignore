@@ -1,0 +1,25 @@
+# Local/build material, not source
+.pio/
+.vscode/
+.idea/
+.venv/
+__pycache__/
+*.o
+*.obj
+*.a
+*.bin
+*.elf
+*.hex
+*.map
+*.zip
+*.log
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+**/NetworkConfig.h
+**/secrets.h
+**/credentials.h
+Thumbs.db

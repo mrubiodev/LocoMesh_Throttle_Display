@@ -1,0 +1,56 @@
+// Ejemplo seguro: sustituir clave del AP y dirección de documentación antes de usar. Nunca subir NetworkConfig.h.
+#pragma once
+
+// ============================================================================
+// NetworkConfig.h.example
+//
+// Copia este archivo como "NetworkConfig.h" (mismo directorio) y rellena tus
+// datos reales. NetworkConfig.h esta en .gitignore para no subir credenciales.
+// ============================================================================
+
+// --- Access Point de configuracion (respaldo, cuando no hay red guardada) ---
+// SEMILLA del primer arranque, igual que el resto de este fichero: en
+// cuanto se guarda algo desde Ajustes > Red avanzado en la pantalla
+// tactil (si se anade) o "/network" en EspWebPanel (persistido en
+// LittleFS via ISettingsStore::saveApPortalCredentials), eso tiene
+// prioridad y ya no hace falta recompilar para cambiar el SSID/password
+// del AP. Las redes "de verdad" (SSID/password de tu router) NUNCA se
+// configuran aqui: se guardan en LittleFS via ISettingsStore, bien desde
+// el teclado en pantalla, bien desde el portal cautivo
+// (http://192.168.4.1 al conectarte al AP de abajo con tu movil).
+//
+// La password del AP debe tener minimo 8 caracteres (limite WPA2); si
+// prefieres un AP abierto (sin password), deja AP_PORTAL_PASSWORD en "".
+#define AP_PORTAL_SSID      "LocoMesh-Setup"
+#define AP_PORTAL_PASSWORD  "CHANGE-ME-LOCAL-AP"
+
+// --- Central de comandos Z21 (Roco/Fleischmann, o DCC-EX en modo Z21) ---
+// IP fija recomendada (configurar reserva DHCP en el router), o la IP de
+// tu Z21 simulada (p.ej. DCC-EX en modo Z21 corriendo en un PC). Nota:
+// esto SOLO es la semilla del primer arranque -- en cuanto se guarda
+// desde Ajustes > Central Z21 / "/z21host" en EspWebPanel (persistido en
+// LittleFS via ISettingsStore::saveZ21HostIp/saveZ21HostPort), eso tiene
+// prioridad y ya no hace falta recompilar para apuntar a otra central
+// (util si la Z21 simulada cambia de IP entre sesiones de pruebas).
+#define Z21_HOST_IP     "192.0.2.1"
+#define Z21_UDP_PORT    21105   // puerto estandar del protocolo LAN Z21 (tambien configurable, ver arriba)
+
+// Puerto local UDP que usa el D1 mini para escuchar respuestas de la
+// central. A DIFERENCIA de todo lo demas en este fichero, esto NO es
+// configurable en caliente a proposito: es un detalle interno de este
+// dispositivo (en que puerto escucha EL, no de la central ni de ninguna
+// red), sin ningun caso de uso real para cambiarlo sin recompilar --
+// anadir una pantalla/pagina web para esto seria complejidad sin
+// beneficio (YAGNI). Si algun dia hace falta (p.ej. conflicto real con
+// otro servicio UDP en la misma red), se cambia aqui y se reflashea.
+#define Z21_LOCAL_PORT  21105
+
+// Intervalo (ms) del "keep-alive" para que la central no cierre la sesion
+// de broadcast (LAN_SET_BROADCASTFLAGS / ping periodico).
+// TODAVIA NO IMPLEMENTADO: esta constante no se usa en ningun sitio del
+// codigo actual (ver AGENT.md / docs/04-plan-de-desarrollo.md) -- Z21Client
+// no manda ningun ping periodico todavia, solo el LAN_LOGIN inicial. Se
+// deja definida como recordatorio de la intencion, no como algo activo;
+// cuando se implemente el mecanismo de verdad, este es el sitio natural
+// para hacerlo tambien configurable en caliente, igual que el resto.
+#define Z21_KEEPALIVE_INTERVAL_MS 30000
