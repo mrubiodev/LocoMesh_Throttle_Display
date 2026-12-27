@@ -6,6 +6,16 @@ Mando inalámbrico táctil para controlar locomotoras y desvíos DCC vía
 protocolo **LAN Z21** (UDP), sobre LOLIN D1 mini (ESP8266) + LOLIN
 TFT-2.4 Touch Shield (ILI9341 + XPT2046).
 
+## Ecosistema LocoMesh
+
+Tres proyectos complementarios de un ecosistema de control ferroviario digital, actualmente en desarrollo:
+
+- [LocoMesh-GateWay](https://github.com/mrubiodev/LocoMesh-GateWay) — puente y emulador LAN Z21 (ATmega2560 + ESP8266). El backend actual es de simulación; XpressNet requiere validación física.
+- [LocoMesh_Accessories](https://github.com/mrubiodev/LocoMesh_Accessories) — firmware base para nodos de accesorios (Arduino Nano ESP32): desvíos, iluminación y sensores, con especificaciones de módulos adicionales.
+- [LocoMesh_Throttle_Display](https://github.com/mrubiodev/LocoMesh_Throttle_Display) — mando inalámbrico con ESP8266 y pantalla TFT táctil, cliente del protocolo LAN Z21/UDP.
+
+La integración y la compatibilidad con hardware real están pendientes de validación.
+
 ## Puesta en marcha rápida
 
 1. Abre la carpeta con **PlatformIO** (VS Code + extensión PlatformIO, o
